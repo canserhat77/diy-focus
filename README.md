@@ -64,13 +64,21 @@ enable `chrome://flags/#enable-experimental-web-platform-features` and restart.
 Don't pair the device in system settings; connect from the page. Other devices, such as
 an Android phone, need the `web` folder served over https.
 
-Session: Connect, Calibrate (sets LED brightness), Start: 30 s rest, then training.
+Session: Connect, Calibrate (sets LED brightness), Start. A warm-up of 2-5 minutes ends
+when the signal is calm, then rest and focus blocks of 10-30 s alternate in random order of
+length. Slow drift is removed, and the result is compared with 999 other random schedules
+(randomization test, 5% error). 50 means "same as rest"; no score is shown if there is no
+clear difference. Too much movement gives **Unreliable**.
+
+**Control test:** choose Mode > Control test and just sit still. It should find no
+difference. If it repeatedly does, focus scores can't be trusted. Run it on several days.
+
 Press **Demo** to try it without hardware.
 
 ## What it measures
 
 Red and infrared light give relative changes in oxygenated (HbO) and deoxygenated (HbR)
-blood. The app smooths out the pulse and compares HbO - HbR with your resting baseline.
+blood. The app smooths out the pulse and compares HbO - HbR between focus and rest blocks.
 
 The MAX30101's light source and detector are only millimetres apart, so the light stays in
 the skin. Reaching the cortex, as fNIRS devices do, takes roughly 25-30 mm between them.

@@ -5,8 +5,12 @@ const E_RED = [319.6, 3226.56];   // 660 nm
 const E_IR = [1154, 726.44];      // 880 nm
 const DET = E_RED[0] * E_IR[1] - E_RED[1] * E_IR[0];
 const SCALE = 1e6;
-const JUMP = 0.015;               // OD step between samples that no pulse can make
+// Movement: the OD range over 1 s is far above what is usual for this wearer. Measured on a
+// real recording: settled at most 0.001, visible bumps 0.004-0.006.
+const RANGE_FLOOR = 0.0015, RANGE_FACTOR = 4, RANGE_MAX = 0.015;
 const HOLD = Math.round(1.5 * RATE);
+const SETTLE_TOL = 0.0004;        // OD change between 1 s means, 2 s apart, that counts as settled
+const SETTLE_MAX = 15 * RATE;     // give up waiting after this
 
 // Modified Beer-Lambert law. Path length is unknown, so results are relative units.
 export function toHb(odRed, odIr) {
@@ -24,7 +28,9 @@ export class Processor {
 
   reset() {
     this.ref = null; this.last = null; this.lp = null;
-    this.hold = HOLD; this.reason = 'settling'; this.ac = [];
+    this.hold = HOLD; this.wait = SETTLE_MAX; this.hist = [];
+    this.reason = 'settling'; this.ac = [];
+    this.win = []; this.ranges = []; this.count = 0;
   }
 
   // Returns {valid, reason, hbo, hbr, ox}. ox = HbO - HbR, smoothed to remove the pulse.
@@ -38,21 +44,48 @@ export class Processor {
     if (!(flags & FLAG.contact)) bad = 'no contact';
     else if (flags & FLAG.saturated) bad = 'too bright';
     else if (prev && index !== prev.index + 1) bad = 'lost data';
-    else if (prev && Math.max(Math.abs(odR - prev.odR), Math.abs(odI - prev.odI)) > JUMP) bad = 'movement';
-    if (bad) { this.hold = HOLD; this.reason = bad; this.ac = []; this.ref = null; }
+    if (bad) this.win = [];
+    else if (this.#moved(odR, odI)) bad = 'movement';
+    if (bad) { this.hold = HOLD; this.wait = SETTLE_MAX; this.hist = []; this.reason = bad; this.ac = []; this.lp = null; }
     if (this.hold > 0) { this.hold--; return { valid: false, reason: this.reason }; }
 
-    this.#pulse(odI);
-    if (!this.lp) this.lp = [0, 0, 0, 0];
-    if (!this.ref) {
-      // Splice: continue from the level before the artifact instead of jumping.
-      this.ref = [odR - this.lp[1], odI - this.lp[3]];
+    // After an artifact the signal recovers slowly. Wait until it is level, then continue at
+    // the true level: pretending nothing changed would turn the recovery into a false step.
+    if (!this.lp) {
+      this.hist.push([odR, odI]);
+      if (this.hist.length > 3 * RATE) this.hist.shift();
+      const avg = (a, k) => a.reduce((s, x) => s + x[k], 0) / a.length;
+      const first = this.hist.slice(0, RATE), end = this.hist.slice(-RATE);
+      const change = Math.max(...[0, 1].map(k => Math.abs(avg(first, k) - avg(end, k))));
+      const settled = this.hist.length === 3 * RATE && change < SETTLE_TOL;
+      if (!settled && this.wait-- > 0) return { valid: false, reason: 'settling' };
+      const now = [avg(end, 0), avg(end, 1)];
+      this.ref ??= now;
+      const [a, b] = [now[0] - this.ref[0], now[1] - this.ref[1]];
+      this.lp = [a, a, b, b];
     }
+    this.#pulse(odI);
     const L = this.lp;
     L[0] += A * (odR - this.ref[0] - L[0]); L[1] += A * (L[0] - L[1]);
     L[2] += A * (odI - this.ref[1] - L[2]); L[3] += A * (L[2] - L[3]);
     const { hbo, hbr } = toHb(L[1], L[3]);
     return { valid: true, reason: null, hbo, hbr, ox: hbo - hbr };
+  }
+
+  // Threshold adapts to the pulse size (a fingertip pulse is larger than a forehead one).
+  #moved(r, i) {
+    this.win.push([r, i]);
+    if (this.win.length > RATE) this.win.shift();
+    const range = k => Math.max(...this.win.map(x => x[k])) - Math.min(...this.win.map(x => x[k]));
+    const now = Math.max(range(0), range(1));
+    if (this.win.length === RATE && ++this.count % 5 === 0) {
+      this.ranges.push(now);
+      if (this.ranges.length > 50) this.ranges.shift();  // 10 s
+    }
+    const sorted = [...this.ranges].sort((a, b) => a - b);
+    const usual = sorted.length >= 10 ? sorted[sorted.length >> 1] : 0;
+    const limit = sorted.length >= 10 ? Math.min(RANGE_MAX, Math.max(RANGE_FLOOR, RANGE_FACTOR * usual)) : RANGE_MAX;
+    return now > limit;
   }
 
   #pulse(od) {

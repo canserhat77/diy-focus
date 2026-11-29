@@ -22,7 +22,8 @@
   </section>
   <section class="bar">
     <button id="calibrate" disabled>Calibrate</button>
-    <label>Training <select id="minutes"><option>1</option><option selected>3</option><option>5</option><option>10</option></select> min</label>
+    <label>Mode <select id="mode"><option value="train">Focus</option><option value="control">Control test</option></select></label>
+    <label>Length <select id="cycles"><option value="4">3 min</option><option value="7" selected>5 min</option><option value="14">10 min</option></select> + 2–5 min warm-up</label>
     <button id="start" class="primary" disabled>Start session</button>
     <span class="grow"></span>
     <span>Contact <b id="quality">–</b></span>
@@ -32,7 +33,9 @@
   <section id="summary" class="card" hidden>
     <h2>Session result</h2>
     <dl id="stats"></dl>
-    <canvas class="chart" id="review" aria-label="Level over the session, 0 to 100"></canvas>
+    <p id="why"></p>
+    <small>Difference HbO − HbR over the session, relative units</small>
+    <canvas class="chart" id="review" aria-label="HbO minus HbR over the session"></canvas>
     <button id="csv">Download session CSV</button>
   </section>
   <section class="card">
@@ -42,10 +45,10 @@
   </section>
   <section class="card">
     <h2>History</h2>
-    <table><thead><tr><th>Date<th>Duration<th>Score<th>Above baseline<th>Paused</thead><tbody id="history"></tbody></table>
+    <table><thead><tr><th>Date<th>Mode<th>Duration<th>Result<th>Score<th>Paused</thead><tbody id="history"></tbody></table>
     <button id="clear">Clear history</button>
   </section>
-  <p class="note">The sensor sits close to its own light source, so it reads blood flow in the skin of your forehead, not brain activity. Scores compare you with your own resting baseline. This is a hobby project, not a medical device.</p>
+  <p class="note">The sensor sits close to its own light source, so it reads blood flow in the skin of your forehead, not brain activity. Scores compare focus blocks with the rest blocks around them, and a control test shows what you score without trying. This is a hobby project, not a medical device.</p>
 </main>
 <script type="module" src="js/app.js"></script>
 </html>
