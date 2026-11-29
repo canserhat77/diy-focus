@@ -1,0 +1,6 @@
+{
+  "name": "diy-focus-web",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node serve.js", "test": "node --test" }
+}

@@ -1,0 +1,21 @@
+:root { color-scheme: dark; --bg: #10151d; --card: #191919; --line: #2c333d; --ink: #efefef; --mute: #9c9c9c; --accent: #ffd27a; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+header, main, #error { max-width: 980px; margin: 0 auto; padding: 12px 16px; }
+header, .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+h1 { font-size: 20px; margin: 0; } h2 { font-size: 16px; margin: 0 0 8px; } small, .note, #state { color: var(--mute); font-weight: 400; }
+.grow { flex: 1; }
+button, select { font: inherit; color: inherit; background: #232b37; border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; }
+button { cursor: pointer; } button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); color: #2a1d00; border-color: transparent; font-weight: 600; }
+#badge { background: #5b3b00; border-radius: 6px; padding: 2px 8px; font-size: 12px; }
+#error { color: #ffb0a8; }
+.stage { position: relative; border-radius: 14px; overflow: hidden; } #lake { display: block; width: 100%; height: min(52vh, 460px); }
+.overlay { position: absolute; inset: auto 0 16px; display: grid; text-align: center; text-shadow: 0 1px 6px #000; } .overlay strong { font-size: 26px; }
+.bar { padding: 12px 0; font-variant-numeric: tabular-nums; }
+.card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; overflow-x: auto; }
+.chart { display: block; width: 100%; height: 200px; }
+.legend { display: flex; gap: 16px; font-size: 13px; color: var(--mute); } .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; }
+dl { display: flex; flex-wrap: wrap; gap: 24px; margin: 0 0 10px; } dt { color: var(--mute); font-size: 13px; } dd { margin: 0; font-size: 24px; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 10px; } th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); } th { color: var(--mute); font-weight: 500; }
