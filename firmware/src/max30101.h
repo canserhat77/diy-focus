@@ -3,7 +3,7 @@
 
 struct Sample { uint32_t red, ir; };
 
-// Red + IR only, 25 samples/s (100 Hz averaged by 4), 18 bit. Polled: the Qwiic cable has no INT wire.
+// Red + IR only, 50 samples/s (100 Hz averaged by 2), 18 bit. Polled: the Qwiic cable has no INT wire.
 class Max30101 {
  public:
   bool begin();

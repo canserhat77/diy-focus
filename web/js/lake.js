@@ -1,8 +1,9 @@
 // Feedback scene: fireflies gather into a ring above a lake as the level rises.
-// Visual only; `level` is 0..1.
+// Visual only; `level` is 0..1. `breath` (a function returning 0..1, or null) makes the ring
+// grow and shrink as a breathing guide.
 export class Lake {
   constructor(canvas) {
-    this.c = canvas; this.g = canvas.getContext('2d'); this.level = 0; this.shown = 0; this.paused = false;
+    this.c = canvas; this.g = canvas.getContext('2d'); this.level = 0; this.shown = 0; this.paused = false; this.breath = null;
     this.flies = Array.from({ length: 70 }, (_, i) => ({
       a: i / 70 * 2 * Math.PI, s: 0.2 + Math.random() * 0.5, p: Math.random() * 6.28,
       x: Math.random(), y: Math.random() * 0.55, r: 1 + Math.random() * 1.6,
@@ -24,11 +25,12 @@ export class Lake {
     water.addColorStop(0, `hsl(195 40% ${13 + 8 * v}%)`); water.addColorStop(1, '#08101c');
     g.fillStyle = water; g.fillRect(0, shore, w, h - shore);
 
-    const R = Math.min(w * 0.3, h * 0.24), cx = w / 2, cy = h * 0.34;
+    const b = this.breath?.();
+    const R = Math.min(w * 0.3, h * 0.24) * (b == null ? 1 : 0.45 + 0.65 * b), cx = w / 2, cy = h * 0.34;
     g.globalAlpha = this.paused ? 0.25 : 1;
     for (const f of this.flies) {
       const wx = f.x * w + Math.sin(t * f.s + f.p) * 40, wy = h * 0.06 + f.y * h + Math.cos(t * f.s * 1.3 + f.p) * 20;
-      const a = f.a + t * 0.08, pull = v * v * (3 - 2 * v);
+      const a = f.a + t * 0.08, pull = b == null ? v * v * (3 - 2 * v) : 0.8 + 0.2 * v;
       const x = wx + (cx + Math.cos(a) * R - wx) * pull, y = wy + (cy + Math.sin(a) * R * 0.7 - wy) * pull;
       const glow = 0.35 + 0.65 * v * (0.75 + 0.25 * Math.sin(t * 2 * f.s + f.p));
       for (const [yy, k] of [[y, 1], [2 * shore - y, 0.3]]) {

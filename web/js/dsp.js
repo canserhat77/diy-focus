@@ -122,3 +122,94 @@ export class Processor {
     return 60 * RATE / (best + (p - r) / (2 * (p - 2 * q + r) || 1));
   }
 }
+
+// Averages groups of `factor` raw samples into one, as the sensor itself did in firmware v1.
+// An incomplete group (lost data) is dropped, so the processor sees the gap.
+export class Decimator {
+  constructor(factor) { this.factor = factor; this.group = []; }
+  push(s) {
+    const k = Math.floor(s.index / this.factor);
+    if (this.group.length && Math.floor(this.group[0].index / this.factor) !== k) this.group = [];
+    this.group.push(s);
+    if (this.group.length < this.factor) return null;
+    const g = this.group, ok = FLAG.contact;
+    this.group = [];
+    return {
+      index: k,
+      flags: (g.every(x => x.flags & ok) ? ok : 0) | g.reduce((f, x) => f | (x.flags & ~ok), 0),
+      red: g.reduce((a, x) => a + x.red, 0) / g.length,
+      ir: g.reduce((a, x) => a + x.ir, 0) / g.length,
+    };
+  }
+}
+
+const BEAT_MIN = 0.33, BEAT_MAX = 1.6;  // seconds between beats: 180 to 37 bpm
+const BEAT_JUMP = 0.3;                  // an interval this far from recent ones is rejected
+
+// Times each heartbeat at the steepest rise of the pulse (more absorption = more blood), with
+// sub-sample interpolation. Returns {t, ibi} for each accepted beat, t in seconds of the
+// sample clock. Intervals that jump suspiciously (a missed or extra beat) are dropped.
+export class Beats {
+  constructor(rate) {
+    this.rate = rate; this.m = Math.max(1, Math.round(rate * 0.04));  // samples per 40 ms
+    this.peaks = []; this.reset();
+  }
+
+  reset() { this.buf = []; this.prev = null; this.run = null; this.lastD = null; this.lastT = null; this.ibis = []; this.rejects = 0; }
+
+  push({ index, red, ir, flags }) {
+    const ok = (flags & FLAG.contact) && !(flags & (FLAG.saturated | FLAG.calibrating));
+    if (!ok || (this.prev !== null && index !== this.prev + 1)) { this.reset(); this.prev = ok ? index : null; return null; }
+    this.prev = index;
+    const b = this.buf;
+    b.push(-Math.log10(Math.max(red, 1)) - Math.log10(Math.max(ir, 1)));
+    const m = this.m;
+    if (b.length > 2 * m) b.shift();
+    if (b.length < 2 * m) return null;
+    // Rise between two 40 ms averages: averaging first keeps 100 Hz no noisier than 25 Hz.
+    let d = 0;
+    for (let i = 0; i < m; i++) d += b[m + i] - b[i];
+    d /= m * m;
+    // Threshold: a fraction of recent beat slopes, but never above what the last 3 s
+    // contained, so one big movement can't lock beats out.
+    this.learn = (this.learn ?? []).concat(d).slice(-3 * this.rate);
+    const recent = Math.max(...this.learn);
+    const ref = this.peaks.length >= 3 ? Math.min(median(this.peaks), recent) : recent;
+    const limit = 0.4 * ref;
+    const before = this.lastD; this.lastD = [index, d];
+    if (d > limit && limit > 0) {
+      if (!this.run) this.run = before ? [before] : [];  // neighbours below the limit help interpolate
+      this.run.push([index, d]);
+      return null;
+    }
+    if (!this.run) return null;
+    const run = this.run; this.run = null; run.push([index, d]);
+    if (this.learn.length < 3 * this.rate) return null;
+    let k = 0;
+    run.forEach((x, i) => { if (x[1] > run[k][1]) k = i; });
+    const [p, q, r] = [run[k - 1]?.[1] ?? run[k][1], run[k][1], run[k + 1]?.[1] ?? run[k][1]];
+    const t = (run[k][0] + (p - r) / (2 * (p - 2 * q + r) || 1)) / this.rate;
+    if (this.lastT !== null && t - this.lastT < BEAT_MIN) return null;  // a wiggle on the same upstroke
+    this.peaks.push(q); if (this.peaks.length > 8) this.peaks.shift();
+    const ibi = this.lastT === null ? null : t - this.lastT;
+    this.lastT = t;
+    if (ibi === null || ibi > BEAT_MAX) return null;
+    const usual = this.ibis.length >= 3 ? median(this.ibis) : null;
+    if (usual && Math.abs(ibi - usual) > BEAT_JUMP * usual) {
+      if (++this.rejects < 4) return null;
+      this.ibis = [];  // the rate really changed
+    }
+    this.rejects = 0;
+    this.ibis.push(ibi); if (this.ibis.length > 7) this.ibis.shift();
+    return { t, ibi };
+  }
+}
+
+// A beat counts only when the slower autocorrelation check also sees a clear pulse at a
+// similar rate. Noise produces "beats" too, but not a steady rhythm.
+export function beatOk(b, proc) {
+  const bpm = proc.pulse();
+  return !!bpm && Math.abs(60 / b.ibi - bpm) < 0.35 * bpm;
+}
+
+function median(a) { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; }

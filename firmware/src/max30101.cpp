@@ -33,7 +33,7 @@ bool Max30101::begin() {
     if (readReg(R_MODE, mode) && !(mode & 0x40)) break;
   }
   if (mode & 0x40) return false;
-  return write(R_FIFO, 0x50)     // average 4, FIFO rollover on
+  return write(R_FIFO, 0x30)     // average 2 -> 50 Hz, FIFO rollover on
       && write(R_SPO2, 0x67)     // 16384 nA range, 100 Hz, 411 us
       && setCurrent(0x10, 0x10)
       && stop();

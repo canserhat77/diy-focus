@@ -2,6 +2,7 @@
 #include <NimBLEDevice.h>
 #include <Wire.h>
 #include <atomic>
+#include <esp_system.h>
 #include "config.h"
 #include "max30101.h"
 #include "protocol.h"
@@ -12,7 +13,17 @@ static NimBLECharacteristic *dataChar, *statusChar;
 // BLE callbacks run in another task: they only set these, loop() does the work.
 static std::atomic<bool> connected{false};
 static std::atomic<int> pending{-1};
+// A reloaded or closed page can leave the link open (the computer keeps it), so the board would
+// never advertise again. The app writes at least every few seconds; silence ends the link.
+constexpr uint32_t SILENCE_MS = 15000;
+static std::atomic<uint32_t> lastWrite{0};
+static std::atomic<uint16_t> connHandle{0};
 static std::atomic<bool> calRequest{false};
+static std::atomic<int> perPacket{SAMPLES_MIN};
+// Diagnostics, reported in the status: why the board last started, and why the last link ended.
+static uint8_t resetReason = 0;
+static std::atomic<uint16_t> lastDisconnect{0};
+static uint16_t sendFails = 0;
 
 static bool sensorOk = false, running = false;
 static uint8_t redPA = 0x10, irPA = 0x10;
@@ -26,8 +37,8 @@ static uint64_t calRed, calIr;
 constexpr uint32_t CAL_TARGET = 150000, CONTACT_MIN = 40000, SATURATED = 255000;
 constexpr int PA_MIN = 2, PA_MAX = 0x7F;  // max about 25 mA
 
-static uint8_t packet[6 + 6 * SAMPLES_PER_PACKET];
-static int packed = 0;
+static uint8_t packet[6 + 6 * SAMPLES_MAX];
+static int packed = 0, packCap = SAMPLES_MIN;
 
 static uint16_t batteryMv() {
   return BATTERY_SENSE ? analogReadMilliVolts(PIN_BATTERY) * 2 : 0;  // 470k/470k divider
@@ -35,7 +46,11 @@ static uint16_t batteryMv() {
 
 static void sendStatus() {
   const uint16_t mv = batteryMv();
-  uint8_t s[7] = {PROTOCOL_VERSION, sensorOk, running, redPA, irPA, (uint8_t)mv, (uint8_t)(mv >> 8)};
+  const uint16_t ld = lastDisconnect;
+  const uint32_t up = millis() / 1000;
+  uint8_t s[16] = {PROTOCOL_VERSION, sensorOk, running, redPA, irPA, (uint8_t)mv, (uint8_t)(mv >> 8),
+                   resetReason, (uint8_t)ld, (uint8_t)(ld >> 8), (uint8_t)sendFails, (uint8_t)(sendFails >> 8),
+                   (uint8_t)up, (uint8_t)(up >> 8), (uint8_t)(up >> 16), (uint8_t)(up >> 24)};
   statusChar->setValue(s, sizeof s);
   if (connected) statusChar->notify();
 }
@@ -59,7 +74,8 @@ static void startSensor() {
   packed = 0;
 }
 
-static void calReset() { calSkip = 6; calCount = 0; calRed = calIr = 0; }
+constexpr int CAL_N = 10;  // 0.2 s of samples per step
+static void calReset() { calSkip = 12; calCount = 0; calRed = calIr = 0; }
 
 static void startCalibration() {
   if (!running) return;
@@ -79,8 +95,8 @@ static void calibrateStep(const Sample& s) {
   if (calSkip > 0) { calSkip--; return; }
   calRed += s.red;
   calIr += s.ir;
-  if (++calCount < 5) return;
-  const uint8_t r = scalePA(redPA, calRed / 5), i = scalePA(irPA, calIr / 5);
+  if (++calCount < CAL_N) return;
+  const uint8_t r = scalePA(redPA, calRed / CAL_N), i = scalePA(irPA, calIr / CAL_N);
   const bool done = (abs(r - redPA) <= max(1, redPA / 12) && abs(i - irPA) <= max(1, irPA / 12)) || ++calIter >= 8;
   if (done) {
     calibrating = false;
@@ -96,6 +112,7 @@ static void calibrateStep(const Sample& s) {
 
 static void handleSample(const Sample& s) {
   if (packed == 0) {
+    packCap = perPacket;
     for (int k = 0; k < 4; k++) packet[k] = sampleIndex >> (8 * k);
     packet[4] = FLAG_CONTACT;  // cleared below unless every sample has contact
   }
@@ -112,18 +129,37 @@ static void handleSample(const Sample& s) {
     p[3 + k] = s.ir >> (8 * k);
   }
   sampleIndex++;
-  if (++packed == SAMPLES_PER_PACKET) {
+  if (++packed == packCap) {
     packet[5] = packed;
-    dataChar->setValue(packet, sizeof packet);
-    dataChar->notify();
+    dataChar->setValue(packet, 6 + 6 * packed);
+    if (!dataChar->notify() && sendFails < 65535) sendFails++;
     packed = 0;
   }
 }
 
 class ServerCallbacks : public NimBLEServerCallbacks {
-  void onConnect(NimBLEServer*, NimBLEConnInfo&) override { connected = true; }
-  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
+  void onConnect(NimBLEServer*, NimBLEConnInfo& info) override {
+    connected = true;
+    connHandle = info.getConnHandle();
+    lastWrite = millis();
+    Serial.printf("Connected: interval %.2f ms, latency %u, timeout %u ms, mtu %u\n", info.getConnInterval() * 1.25,
+                  info.getConnLatency(), info.getConnTimeout() * 10, info.getMTU());
+    // Don't request other connection parameters: Linux left the request unanswered and the link
+    // dropped 40 s later (LL response timeout). 8 samples per packet suit the default interval.
+  }
+  void onConnParamsUpdate(NimBLEConnInfo& info) override {
+    Serial.printf("Params: interval %.2f ms, latency %u, timeout %u ms\n", info.getConnInterval() * 1.25,
+                  info.getConnLatency(), info.getConnTimeout() * 10);
+  }
+  void onMTUChange(uint16_t mtu, NimBLEConnInfo&) override {
+    Serial.printf("MTU %u\n", mtu);
+    perPacket = constrain((mtu - 3 - 6) / 6, (int)SAMPLES_MIN, (int)SAMPLES_MAX);
+  }
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int reason) override {
+    lastDisconnect = reason;
+    Serial.printf("Disconnected: reason 0x%x\n", reason);
     connected = false;
+    perPacket = SAMPLES_MIN;
     calRequest = false;
     pending = CMD_STOP;
     NimBLEDevice::startAdvertising();
@@ -134,6 +170,7 @@ class ControlCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
     const NimBLEAttValue v = c->getValue();
     if (v.size() < 1) return;
+    lastWrite = millis();  // any command, including CMD_PING, counts
     if (v[0] == CMD_CALIBRATE) calRequest = true;
     else if (v[0] == CMD_START || v[0] == CMD_STOP) pending = v[0];
   }
@@ -142,6 +179,8 @@ class ControlCallbacks : public NimBLECharacteristicCallbacks {
 void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // never block when no USB host is listening
+  resetReason = esp_reset_reason();
+  Serial.printf("Reset reason %u\n", resetReason);
   pinMode(PIN_LED, OUTPUT);
   pinMode(PIN_BUTTON, INPUT_PULLUP);
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
@@ -149,6 +188,7 @@ void setup() {
   beginSensor();
 
   NimBLEDevice::init(DEVICE_NAME);
+  NimBLEDevice::setMTU(6 + 6 * SAMPLES_MAX + 3);
   NimBLEServer* server = NimBLEDevice::createServer();
   server->setCallbacks(new ServerCallbacks());
   NimBLEService* svc = server->createService(UUID_SERVICE);
@@ -169,6 +209,11 @@ void loop() {
   static uint32_t lastRead = 0, lastStatus = 0;
   const uint32_t now = millis();
 
+  if (connected && now - lastWrite > SILENCE_MS) {
+    Serial.println("App silent, disconnecting");
+    lastWrite = now;  // don't repeat while the link closes
+    NimBLEDevice::getServer()->disconnect(connHandle);
+  }
   const int cmd = pending.exchange(-1);
   if (cmd == CMD_STOP) stopSensor();
   else if (cmd == CMD_START && connected) startSensor();
@@ -193,6 +238,10 @@ void loop() {
   }
   if (now - lastStatus >= 5000) {
     lastStatus = now;
+    static uint32_t lastIndex = 0;
+    if (running) Serial.printf("t=%lus samples/s %.1f per packet %d send fails %u heap %u\n", now / 1000,
+                               (sampleIndex - lastIndex) / 5.0f, (int)perPacket, sendFails, ESP.getFreeHeap());
+    lastIndex = sampleIndex;
     sendStatus();
   }
   // Solid while connected, short blink while advertising, fast blink on sensor fault.

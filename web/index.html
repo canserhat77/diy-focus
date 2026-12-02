@@ -22,25 +22,27 @@
   </section>
   <section class="bar">
     <button id="calibrate" disabled>Calibrate</button>
-    <label>Mode <select id="mode"><option value="train">Focus</option><option value="control">Control test</option></select></label>
-    <label>Length <select id="cycles"><option value="4">3 min</option><option value="7" selected>5 min</option><option value="14">10 min</option></select> + 2–5 min warm-up</label>
+    <label>Mode <select id="mode"><option value="practice">Focus</option><option value="breathing">Breathing</option><option value="train">Focus test (blocks)</option><option value="control">Control test</option></select></label>
+    <label id="paceWrap" hidden>Pace <select id="pace"><option value="5">5 breaths/min</option><option value="5.5">5.5 breaths/min</option><option value="6" selected>6 breaths/min</option><option value="6.5">6.5 breaths/min</option><option value="7">7 breaths/min</option></select></label>
+    <label>Length <select id="length"><option value="3">3 min</option><option value="5" selected>5 min</option><option value="10">10 min</option></select> <span id="extra"></span></label>
     <button id="start" class="primary" disabled>Start session</button>
     <span class="grow"></span>
     <span>Contact <b id="quality">–</b></span>
     <span>Pulse <b id="pulse">–</b></span>
     <span id="battWrap" hidden>Battery <b id="battery"></b></span>
   </section>
+  <p id="diag" class="note" hidden></p>
   <section id="summary" class="card" hidden>
     <h2>Session result</h2>
     <dl id="stats"></dl>
     <p id="why"></p>
-    <small>Difference HbO − HbR over the session, relative units</small>
-    <canvas class="chart" id="review" aria-label="HbO minus HbR over the session"></canvas>
+    <small id="reviewLabel"></small>
+    <canvas class="chart" id="review" aria-label="Session chart"></canvas>
     <button id="csv">Download session CSV</button>
   </section>
   <section class="card">
-    <h2>Signal, last 60 s <small>relative units</small></h2>
-    <div class="legend"><span><i style="background:#338ced"></i>HbO (oxygenated)</span><span><i style="background:#e76624"></i>HbR (deoxygenated)</span></div>
+    <h2 id="liveTitle">Signal, last 60 s <small id="liveUnit">relative units</small></h2>
+    <div class="legend" id="liveLegend"><span><i style="background:#338ced"></i>HbO (oxygenated)</span><span><i style="background:#e76624"></i>HbR (deoxygenated)</span></div>
     <canvas class="chart" id="live" aria-label="Live blood oxygenation signal"></canvas>
   </section>
   <section class="card">
@@ -48,7 +50,7 @@
     <table><thead><tr><th>Date<th>Mode<th>Duration<th>Result<th>Score<th>Paused</thead><tbody id="history"></tbody></table>
     <button id="clear">Clear history</button>
   </section>
-  <p class="note">The sensor sits close to its own light source, so it reads blood flow in the skin of your forehead, not brain activity. Scores compare focus blocks with the rest blocks around them, and a control test shows what you score without trying. This is a hobby project, not a medical device.</p>
+  <p class="note">The sensor sits close to its own light source, so it reads blood flow in the skin of your forehead, not brain activity. Focus is practice with a game score. The block test compares focus with rest blocks, and a control test shows what it scores without trying. Breathing measures how your heart rate rises and falls with slow breathing. This is a hobby project, not a medical device.</p>
 </main>
 <script type="module" src="js/app.js"></script>
 </html>

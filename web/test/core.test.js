@@ -142,3 +142,110 @@ test('slow body rhythms near the cycle length rarely look like focus', () => {
   }
   assert.ok(hits / N <= 0.1, `false positives ${hits}/${N}`);
 });
+
+import { Decimator, Beats, beatOk } from '../js/dsp.js';
+import { PracticeSession, BreathSession, breathFit, pacer, SETTLE, BASELINE } from '../js/practice.js';
+
+test('decimator averages groups of 4 and drops incomplete ones', () => {
+  const d = new Decimator(4), out = [];
+  for (const i of [0, 1, 2, 3, 4, 5, 8, 9, 10, 11]) { const r = d.push({ index: i, flags: FLAG.contact | (i === 9 ? FLAG.button : 0), red: i, ir: 2 * i }); if (r) out.push(r); }
+  assert.deepEqual(out.map(r => r.index), [0, 2]);
+  assert.equal(out[0].red, 1.5);
+  assert.equal(out[1].flags, FLAG.contact | FLAG.button);
+});
+
+// PPG-like pulse in OD at `fs`, heart rate swaying with breathing; returns true beat times.
+function ppg(fs, seconds, hr, noise = 0, seed = 7) {
+  let ph = 0, beatAt = [];
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5;
+  const s = [];
+  for (let i = 0; i < seconds * fs; i++) {
+    const t = i / fs, prev = ph;
+    ph += hr(t) / 60 / fs;
+    if (Math.floor(ph) > Math.floor(prev)) beatAt.push(t - (ph % 1) / (hr(t) / 60));  // exact crossing
+    const u = beatAt.length ? t - beatAt.at(-1) : 1;  // 120 ms upstroke, then a slow fall
+    const od = 0.004 * (u < 0.12 ? (1 - Math.cos(Math.PI * u / 0.12)) / 2 : Math.exp(-(u - 0.12) * 4)) + noise * rnd();
+    s.push({ index: i, flags: FLAG.contact, red: 150000 * 10 ** -od, ir: 150000 * 10 ** -od });
+  }
+  return { s, beatAt };
+}
+
+test('beats are found at 100 and 25 Hz with accurate intervals', () => {
+  const hr = t => 65 + 6 * Math.sin(2 * Math.PI * t / 10);
+  for (const fs of [100, 25]) {
+    const { s, beatAt } = ppg(fs, 60, hr, 0.0004), b = new Beats(fs), got = [];
+    for (const x of s) { const r = b.push(x); if (r) got.push(r); }
+    const expected = beatAt.filter(t => t > 4).length;
+    assert.ok(got.length >= expected - 4, `${fs} Hz: ${got.length} of ${expected}`);
+    const trueIbi = t => { const i = beatAt.findIndex(x => x > t - 0.1); return beatAt[i] - beatAt[i - 1]; };
+    const err = got.map(g => Math.abs(g.ibi - trueIbi(g.t)));
+    const typical = err.sort((x, y) => x - y)[err.length >> 1];
+    assert.ok(typical < (fs === 100 ? 0.006 : 0.015), `${fs} Hz median error ${typical}`);
+  }
+});
+
+test('one big movement does not stop beat detection', () => {
+  const { s } = ppg(100, 40, () => 70, 0.0002), b = new Beats(100);
+  let after = 0;
+  s.forEach((x, i) => {
+    const spike = i >= 500 && i < 530 ? 0.05 * (i - 500) / 30 : i >= 530 && i < 560 ? 0.05 * (560 - i) / 30 : 0;
+    const r = b.push(spike ? { ...x, ir: x.ir * 10 ** -spike } : x);
+    if (r && r.t > 12) after++;
+  });
+  assert.ok(after > 30, `${after} beats after the spike`);
+});
+
+test('beats from noise are rejected, real ones accepted', () => {
+  for (const [noise, real] of [[0.0005, false], [0, true]]) {
+    const { s } = noise ? { s: Array.from({ length: 6000 }, (_, i) => ({ index: i, flags: FLAG.contact, red: 150000, ir: 150000 })) } : ppg(100, 60, () => 70);
+    let seed = 3, n = 0, all = 0;
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    const b = new Beats(100), d = new Decimator(4), p = new Processor();
+    for (const x of s) {
+      const y = noise ? { ...x, red: 150000 * 10 ** -(noise * rnd()), ir: 150000 * 10 ** -(noise * rnd()) } : x;
+      const r = b.push(y), z = d.push(y);
+      if (z) p.push(z);
+      if (r) { all++; if (beatOk(r, p)) n++; }
+    }
+    if (real) assert.ok(n > 55, `${n} of ${all} real beats`);
+    else assert.ok(n < 3, `${n} of ${all} noise beats accepted`);
+  }
+});
+
+test('breath fit measures the swing at the breathing rhythm', () => {
+  const beats = [];
+  for (let t = 0; t < 60; t += 0.9) beats.push({ t, bpm: 66 + 4 * Math.sin(2 * Math.PI * t / 10 + 1) });
+  const f = breathFit(beats, 10);
+  assert.ok(Math.abs(f.swing - 8) < 0.01 && Math.abs(f.bpm - 66) < 0.01 && f.follow > 0.99);
+  assert.ok(breathFit(beats, 17).swing < 2);
+  assert.equal(pacer(0, 10), 0); assert.equal(pacer(4, 10), 1); assert.ok(pacer(7, 10) > 0 && pacer(7, 10) < 1);
+});
+
+test('breathing session: baseline, then paced; swing grows when the heart follows', () => {
+  const s = new BreathSession(120, 6);
+  let n = 0, last = null;
+  for (let i = 0; i <= (BASELINE + 120) * RATE; i++) {
+    s.push({ valid: true }, 1000 + i);
+    const t = i / RATE;
+    if (last === null || t - last >= 0.9) {
+      last = t;
+      const amp = t < BASELINE ? 1 : 5;
+      s.beat({ t: (1000 + i) / RATE, ibi: 60 / (65 + amp * Math.sin(2 * Math.PI * t / 10)) }, true); n++;
+    }
+  }
+  const r = s.summary();
+  assert.equal(s.phase, 'done');
+  assert.ok(r.swing > 8 && r.baseSwing < 3, JSON.stringify(r));
+  assert.ok(r.coverage > 0.9);
+});
+
+test('focus practice: settles, then runs continuously and pauses on invalid samples', () => {
+  const s = new PracticeSession(60);
+  for (let i = 0; i < SETTLE * RATE; i++) s.push({ valid: true, ox: Math.sin(i / 10) * 0.2 });
+  assert.equal(s.phase, 'focus');
+  for (let i = 0; i < 100; i++) s.push({ valid: false });
+  for (let i = 0; i < 60 * RATE; i++) s.push({ valid: true, ox: 2 });
+  const r = s.summary();
+  assert.equal(s.phase, 'done');
+  assert.ok(r.seconds === 60 && r.pausedSeconds === 4 && r.gathered > 80, JSON.stringify(r));
+});

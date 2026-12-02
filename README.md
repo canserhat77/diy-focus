@@ -64,14 +64,21 @@ enable `chrome://flags/#enable-experimental-web-platform-features` and restart.
 Don't pair the device in system settings; connect from the page. Other devices, such as
 an Android phone, need the `web` folder served over https.
 
-Session: Connect, Calibrate (sets LED brightness), Start. A warm-up of 2-5 minutes ends
-when the signal is calm, then rest and focus blocks of 10-30 s alternate in random order of
-length. Slow drift is removed, and the result is compared with 999 other random schedules
-(randomization test, 5% error). 50 means "same as rest"; no score is shown if there is no
-clear difference. Too much movement gives **Unreliable**.
+Session: Connect, Calibrate (sets LED brightness), choose a mode, Start.
 
-**Control test:** choose Mode > Control test and just sit still. It should find no
-difference. If it repeatedly does, focus scores can't be trusted. Run it on several days.
+- **Focus:** one minute to settle, then one continuous focus period. The fireflies follow
+  forehead blood flow. It's a game score: tests with this sensor showed no focus response.
+- **Breathing:** one minute of normal breathing, then breathing guided by the ring (default
+  6 breaths/min). Each heartbeat is timed, and the app reports the **heart swing**: how much
+  your heart rate rises and falls with each breath, compared with normal breathing. Slow
+  breathing normally makes it larger. It's not a focus measure.
+- **Focus test (blocks):** a 2-5 minute warm-up, then rest and focus blocks of 10-30 s in
+  random order of length. Slow drift is removed, and the result is compared with 999 other
+  random schedules (randomization test, 5% error). 50 means "same as rest". No score is
+  shown if there is no clear difference.
+- **Control test:** the same schedule, but just sit still. It should find no difference.
+
+Too much movement or lost contact gives **Unreliable** results, or pauses the session.
 
 Press **Demo** to try it without hardware.
 
@@ -79,6 +86,8 @@ Press **Demo** to try it without hardware.
 
 Red and infrared light give relative changes in oxygenated (HbO) and deoxygenated (HbR)
 blood. The app smooths out the pulse and compares HbO - HbR between focus and rest blocks.
+Heartbeats are timed at the steepest rise of each pulse. The firmware samples at 50 Hz for
+this, and the app averages back to 25 Hz for blood flow. Older firmware (25 or 100 Hz) still works.
 
 The MAX30101's light source and detector are only millimetres apart, so the light stays in
 the skin. Reaching the cortex, as fNIRS devices do, takes roughly 25-30 mm between them.
